@@ -1,0 +1,61 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Blind test</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#201047;color:#fff;max-width:34rem;margin:auto;padding:1rem;text-align:center}
+button,input{font:inherit;border:0;border-radius:.6rem;padding:.7rem 1rem;margin:.25rem}
+button{background:#ffd23f;color:#201047;font-weight:700}
+#cats button{background:#3b2675;color:#fff}#cats button.on{background:#ff5d8f}
+#mic{width:11rem;height:11rem;border-radius:50%;font-size:1.3rem;background:#ff5d8f}
+#mic:disabled{opacity:.4}#qr{width:12rem;margin:auto;background:#fff}audio{width:100%}[hidden]{display:none!important}
+li{list-style:none;padding:.3rem}ol{padding:0}
+</style></head><body>
+<h1>Blind test</h1>
+<div id="accueil"><button id="creer">Créer une partie (hôte)</button></div>
+<div id="join" hidden><input id="nom" placeholder="Votre prénom" maxlength="20"><button id="entrer">Rejoindre</button></div>
+<div id="hote" hidden><h2 id="code"></h2><div id="qr"></div><p>Choisissez vos catégories</p><div id="cats"></div>
+<button id="lancer">Lancer un extrait</button><button id="passer">Révéler la réponse</button><audio id="son" controls></audio></div>
+<p id="info" aria-live="polite"></p>
+<div id="joueur" hidden><button id="mic" disabled>🎤 Dire l’artiste</button></div>
+<div id="rates"></div><ol id="scores"></ol>
+<script src="/socket.io/socket.io.js"></script><script>
+const $ = id => document.getElementById(id), io_ = io(), salle = new URLSearchParams(location.search).get('salle');
+const info = t => $('info').textContent = t;
+const btn = (t, fn) => { const b = document.createElement('button'); b.textContent = t; b.onclick = fn; return b; };
+let host = false, name = '', rec, live = false;
+if (salle) { $('accueil').hidden = true; $('join').hidden = false; }
+const join = () => io_.emit('rejoindre', { code: salle, name }, ok => {
+  if (!ok) return info('Partie introuvable ou prénom vide.');
+  $('join').hidden = true; $('joueur').hidden = false; info('En attente de l’extrait…');
+});
+$('entrer').onclick = () => { name = $('nom').value; join(); };
+io_.on('connect', () => { if ($('join').hidden && name) join(); });
+$('creer').onclick = () => io_.emit('creer', ({ code, cats }) => {
+  host = true; $('accueil').hidden = true; $('hote').hidden = false;
+  $('code').textContent = 'Code : ' + code;
+  const img = new Image(); img.src = '/qr?salle=' + code; img.width = 192; $('qr').append(img);
+  cats.forEach(c => $('cats').append(btn(c, e => e.target.classList.toggle('on'))));
+});
+$('lancer').onclick = () => { info('Chargement…'); io_.emit('lancer', [...document.querySelectorAll('#cats .on')].map(b => b.textContent)); };
+$('passer').onclick = () => io_.emit('valider', null);
+io_.on('audio', url => { $('son').src = url; $('son').play().catch(() => info('Appuyez sur lecture.')); });
+io_.on('erreur', info);
+io_.on('manche', ({ cat }) => { live = true; $('rates').textContent = ''; info('Catégorie : ' + cat); $('mic').disabled = !SR; if (!SR) info('Micro non géré par ce navigateur : utilisez Chrome ou Safari.'); });
+io_.on('fin', ({ artist, title, winner }) => {
+  live = false; $('mic').disabled = true; $('son').pause(); rec?.abort(); $('rates').textContent = '';
+  info((winner ? winner + ' a trouvé ! ' : 'Réponse : ') + artist + ' – ' + title);
+});
+io_.on('rate', ({ id, name: n, said }) => {
+  const p = document.createElement('p'); p.textContent = n + ' : « ' + said + ' » ';
+  if (host) p.append(btn('Accepter', () => io_.emit('valider', id)));
+  $('rates').prepend(p);
+});
+io_.on('scores', list => $('scores').replaceChildren(...list.map(p => { const li = document.createElement('li'); li.textContent = p.name + ' : ' + p.score; return li; })));
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+$('mic').onclick = () => {
+  if (!live) return;
+  rec?.abort(); rec = new SR(); rec.lang = 'fr-FR';
+  rec.onresult = e => io_.emit('reponse', e.results[0][0].transcript);
+  rec.onerror = e => info('Micro : ' + e.error);
+  rec.onend = () => $('mic').textContent = '🎤 Dire l’artiste';
+  rec.start(); $('mic').textContent = 'J’écoute…';
+};
+</script></body></html>
